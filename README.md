@@ -6,7 +6,7 @@ Automatic Japanese subtitle generation and translation pipeline for speech-heavy
 
 `autosub` currently runs a four-stage CLI pipeline:
 
-1. **Transcribe**: Extract audio, send it to the selected transcription backend (`chirp_2` by default, `chirp_3` for Chirp 3, or local `whisperx`), and write a word-timed `transcript.json`.
+1. **Transcribe** extracts audio and writes a word-timed `transcript.json`. Gemini Transcribe 1 (`gemini`) is the default. You can also select `chirp_2`, `chirp_3`, or local `whisperx`.
 2. **Format**: Chunk words into subtitle lines, optionally apply discourse-aware radio segmentation, apply timing and optional keyframe snapping, and write `formatted.json` plus a rendered `original.ass`.
 3. **Translate**: Translate subtitle cues with either Vertex AI (`gemini-3-flash-preview`) or Cloud Translation v3, then write `translated.json` plus a rendered `translated.ass`.
 4. **Postprocess**: Apply profile-driven editorial cleanup to the translated JSON document and write `postprocessed.json` plus the final `.ass`. The built-in `run` command includes this step automatically.
@@ -15,7 +15,7 @@ The stages exchange structured JSON documents; `.ass` files are rendered byprodu
 
 ```mermaid
 graph TD
-    A[Video or Audio Input] --> B[Transcribe<br/>chirp_2, chirp_3, or WhisperX]
+    A[Video or Audio Input] --> B[Transcribe<br/>chirp_2, chirp_3, Gemini, or WhisperX]
     B --> C[Format<br/>Chunking + Timing + Optional Keyframe Snapping]
     C --> D[Translate<br/>Vertex Gemini 3 Flash or Cloud Translation v3]
     D --> E[Postprocess<br/>Profile Extensions]
@@ -24,8 +24,8 @@ graph TD
 
 ## Current Capabilities
 
-- Word-level transcript timing from Google Speech-to-Text or WhisperX.
-- Automatic short-audio local transcription and long-audio GCS batch transcription.
+- Word-level transcript timing from Gemini Transcribe 1, Google Speech-to-Text, or WhisperX.
+- Custom vocabulary from profiles and `--vocab` with Gemini Transcribe 1.
 - Optional local WhisperX transcription that avoids Google-backed STT.
 - Subtitle timing cleanup with minimum-duration padding, gap snapping, and optional keyframe alignment.
 - Radio-show discourse extensions that can split listener mail framing and label subtitle roles.
@@ -45,17 +45,18 @@ graph TD
 2. `uv`
 3. FFmpeg available on `PATH`
 4. Credentials for the services you plan to use:
-   - Google Cloud for transcription, Cloud Translation v3, or `google-vertex`
+   - `GEMINI_API_KEY` or `GOOGLE_API_KEY` for the default transcription backend
+   - Google Cloud for Chirp transcription, Cloud Translation v3, or `google-vertex`
    - `ANTHROPIC_API_KEY` for direct Anthropic translation or classification
    - `OPENAI_API_KEY` for direct OpenAI translation or classification
 5. Optional for local WhisperX transcription:
    - install the optional extra with `uv sync --extra whisperx`
    - a working PyTorch/CUDA setup if you want GPU transcription
    - `HF_TOKEN` or `--whisper-hf-token` if you enable WhisperX diarization
-6. Google Cloud credentials when using Google-backed features:
+6. Google Cloud credentials when using Chirp, Cloud Translation v3, or Vertex AI:
    - `GOOGLE_APPLICATION_CREDENTIALS`
    - `GOOGLE_CLOUD_PROJECT`
-   - `AUTOSUB_GCS_BUCKET` for audio longer than about 60 seconds
+   - `AUTOSUB_GCS_BUCKET` for Chirp audio longer than 60 seconds
 7. Optional: `SCXvid` if you want automatic keyframe extraction for scene-aware timing
 
 ## Installation
@@ -97,7 +98,7 @@ You want to see a CUDA-tagged build such as `+cu128`, a non-`None` CUDA version,
 
 autosub can run in a Docker container with no local Python, uv, or FFmpeg installation required.
 
-The image targets the cloud STT backends (`chirp_2`, `chirp_3`) plus LLM translation. The local `whisperx` backend is **not** available in the container — the CPU `python:3.12-slim` image does not install the optional `whisperx` extra or a CUDA-enabled PyTorch build, so run WhisperX outside Docker (see the WhisperX section above).
+The image supports `gemini` (default), `chirp_2`, `chirp_3`, and LLM translation. Run WhisperX outside Docker because the image omits the optional `whisperx` extra and CUDA-enabled PyTorch.
 
 ### Build
 
@@ -122,12 +123,13 @@ Place your input files (video, audio, or `.ass` files) in a directory on the hos
 scp video.mkv your-server:~/projects/
 ```
 
-Then mount that directory and run:
+Set `GEMINI_API_KEY` in the host environment for transcription. Mount the project directory and pass the Google Cloud project for Vertex AI translation.
 
-```bash
-docker run --rm \
-  -v /path/to/projects:/projects \
-  -e GOOGLE_CLOUD_PROJECT=your-project-id \
+```powershell
+docker run --rm `
+  -v "${PWD}/projects:/projects" `
+  -e GEMINI_API_KEY `
+  -e GOOGLE_CLOUD_PROJECT=your-project-id `
   autosub run /projects/video.mkv --profile proseka/mmj
 ```
 
@@ -135,11 +137,12 @@ Output files (`transcript.json`, `original.ass`, `translated.ass`) are written t
 
 On machines without automatic GCP credentials (anything outside GCE), mount your local credentials:
 
-```bash
-docker run --rm \
-  -v /path/to/projects:/projects \
-  -v ~/.config/gcloud:/root/.config/gcloud:ro \
-  -e GOOGLE_CLOUD_PROJECT=your-project-id \
+```powershell
+docker run --rm `
+  -v "${PWD}/projects:/projects" `
+  -v "${env:APPDATA}/gcloud:/root/.config/gcloud:ro" `
+  -e GEMINI_API_KEY `
+  -e GOOGLE_CLOUD_PROJECT=your-project-id `
   autosub run /projects/video.mkv --profile proseka/mmj
 ```
 
@@ -216,6 +219,7 @@ Notes:
 Create a `.env` file in the repo root:
 
 ```dotenv
+GEMINI_API_KEY=your-gemini-api-key
 GOOGLE_APPLICATION_CREDENTIALS=C:\path\to\service-account.json
 GOOGLE_CLOUD_PROJECT=your-project-id
 AUTOSUB_GCS_BUCKET=your-staging-bucket
@@ -230,7 +234,7 @@ Notes:
 - `GOOGLE_CLOUD_PROJECT` is also enough for Claude when you use `--llm-provider anthropic-vertex`.
 - `OPENAI_API_KEY` is only needed for `--llm-provider openai`.
 - `OPENROUTER_API_KEY` is only needed for `--llm-provider openrouter`, or when `--model` falls back to OpenRouter because no higher-priority compatible provider is credentialed.
-- `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, and `AUTOSUB_GCS_BUCKET` are only needed for Google-backed stages.
+- Gemini transcription uses `GEMINI_API_KEY` or `GOOGLE_API_KEY`. Configure translation credentials separately for `autosub run`.
 - Long-audio transcription only requires Google Cloud Storage when using the `chirp_2` or `chirp_3` backends.
 
 Set up local-only working files like this:
@@ -277,13 +281,20 @@ By default, `run` writes these files next to the input media, named after the vi
 
 Intermediate `<stem>_formatted.json` and extracted keyframes are cleaned up automatically unless `--save-log` is enabled, in which case diagnostics, intermediate files, and LLM traces/audits are written inside `<stem>_logs/` (`run.log`, `system_prompt.txt`, `token_summary.tsv`, `chunks.jsonl`, `keyframes.log`, `<stem>_formatted.json`, `translate.llm_trace.jsonl`, `normalizer.llm_trace.jsonl`, `normalizer.edit_audit.tsv`, `radio_discourse.llm_trace.jsonl`, `corners.llm_trace.jsonl`, and `combined.llm_trace.jsonl`).
 
-Use Chirp 3 instead of Chirp 2:
+Transcribe with Gemini Transcribe 1 using an optional vocabulary hint.
 
 ```powershell
+uv run autosub transcribe .\video.mp4 --vocab "鈴原希実"
+```
+
+Select Chirp 2 or Chirp 3 explicitly.
+
+```powershell
+uv run autosub transcribe .\video.mp4 --backend chirp_2
 uv run autosub transcribe .\video.mp4 --backend chirp_3
 ```
 
-Use WhisperX instead of Chirp:
+Use WhisperX locally.
 
 ```powershell
 uv run autosub transcribe .\video.mp4 `
@@ -469,7 +480,7 @@ Tracked example profiles live in [`profiles/examples`](./profiles/examples). Loc
 
 - `--out`, `-o`: Output transcript path. Default: `transcript.json`
 - `--language`, `-l`: Speech recognition language code. Default: `ja-JP`
-- `--backend` / `--transcription-backend`: `chirp_2`, `chirp_3`, or `whisperx`
+- `--backend` / `--transcription-backend` selects `gemini` (default), `chirp_2`, `chirp_3`, or `whisperx`.
 - `--vocab`, `-v`: Additional speech adaptation hints. Can be passed multiple times.
 - `--profile`: Loads `[transcribe].vocab`.
 - `--whisper-model`: WhisperX model name when `--backend whisperx` is selected
@@ -483,10 +494,10 @@ Tracked example profiles live in [`profiles/examples`](./profiles/examples). Loc
 
 Behavior notes:
 
-- Audio shorter than about 60 seconds is sent directly to the API.
-- Longer audio is uploaded to GCS first and transcribed as a batch job.
+- `gemini` uses [Gemini Transcribe 1](https://aistudio.google.com/docs/models/gemini-transcribe-1) (`gemini-transcribe-1`) in verbatim mode with word timestamps. Each range up to 8 hours runs as one background request. Longer ranges are split and transcribed in parallel. AutoSub uploads audio to the Gemini Files API and deletes each upload after processing.
+- Gemini accepts up to 1,000 vocabulary hints across the profile and `--vocab`. Chirp and WhisperX do not apply vocabulary hints to word-timed transcripts.
+- Chirp sends audio up to 60 seconds directly to the API and uses GCS batch transcription for longer audio.
 - WhisperX runs locally on the extracted segment audio and does not use GCS.
-- `--vocab` and profile vocabulary currently only affect `chirp_2`; `chirp_3` and WhisperX ignore them.
 - `chirp_3` requires Opus-encoded audio (handled automatically) and splits long audio into 18-minute chunks to stay within the word-timestamp limit.
 - `chirp_3` may return bogus word timestamps at internal chunk boundaries; these are automatically clamped before subtitle timing is applied.
 - Repeated `--start` and `--end` flags are grouped by position, so `--start 0 --start 15 --end 5 --end 20` transcribes `0-5` and `15-20`.
