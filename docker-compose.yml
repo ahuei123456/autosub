@@ -5,6 +5,8 @@ services:
     volumes:
       - ${AUTOSUB_PROJECTS_DIR:-./projects}:/projects
     environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
       - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-}
       - AUTOSUB_GCS_BUCKET=${AUTOSUB_GCS_BUCKET:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}

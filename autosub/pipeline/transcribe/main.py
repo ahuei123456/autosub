@@ -13,17 +13,19 @@ from autosub.core.schemas import (
     TranscriptionSegment,
 )
 from autosub.core.utils import parse_timestamp
-from autosub.pipeline.transcribe import api, audio, gcs, whisperx_backend
+from autosub.pipeline.transcribe import (
+    api,
+    audio,
+    gcs,
+    gemini_backend,
+    whisperx_backend,
+)
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TRANSCRIPTION_BACKEND = "chirp_2"
-SUPPORTED_TRANSCRIPTION_BACKENDS = {
-    DEFAULT_TRANSCRIPTION_BACKEND,
-    "chirp_3",
-    "whisperx",
-}
+DEFAULT_TRANSCRIPTION_BACKEND = "gemini"
 CHIRP_BACKENDS = {"chirp_2", "chirp_3"}
+SUPPORTED_TRANSCRIPTION_BACKENDS = CHIRP_BACKENDS | {"gemini", "whisperx"}
 MAX_CONCURRENT_TRANSCRIPTION_JOBS = 4
 MAX_CONCURRENT_WHISPERX_JOBS = 1
 
@@ -239,6 +241,73 @@ def _validate_transcription_backend(transcription_backend: str) -> str:
     return normalized
 
 
+def _transcribe_gemini(
+    audio_path: Path,
+    duration: float,
+    language_code: str,
+    vocabulary: list[str] | None,
+    time_range: TimeRange,
+) -> TranscriptionResult:
+    """Transcribe a range with Gemini, preserving offsets across long recordings."""
+    if duration <= gemini_backend.MAX_CHUNK_SECONDS:
+        words, segments = gemini_backend.transcribe_file(
+            audio_path,
+            language_code=language_code,
+            vocabulary=vocabulary,
+            offset_seconds=time_range.offset_seconds,
+        )
+        return TranscriptionResult(words=words, segments=segments)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        # Leave room for Opus packet rounding and avoid a tiny final chunk
+        # for recordings just over the limit.
+        chunk_seconds = gemini_backend.MAX_CHUNK_SECONDS - 60
+        chunks = audio.split_audio(audio_path, chunk_seconds, Path(tmp_dir))
+        logger.info(
+            "Split audio into %d chunks for Gemini (max %d min each)",
+            len(chunks),
+            chunk_seconds // 60,
+        )
+        client = gemini_backend._make_client()
+        results: dict[int, tuple[list[TranscribedWord], list[TranscriptionSegment]]]
+        results = {}
+        failures: list[tuple[int, Exception]] = []
+        max_workers = min(MAX_CONCURRENT_TRANSCRIPTION_JOBS, len(chunks))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {
+                executor.submit(
+                    gemini_backend.transcribe_file,
+                    chunk_path,
+                    language_code=language_code,
+                    vocabulary=vocabulary,
+                    offset_seconds=chunk_start + time_range.offset_seconds,
+                    client=client,
+                ): idx
+                for idx, (chunk_path, chunk_start) in enumerate(chunks)
+            }
+            for future in as_completed(futures):
+                idx = futures[future]
+                try:
+                    results[idx] = future.result()
+                except Exception as exc:
+                    failures.append((idx, exc))
+
+    if failures:
+        failures.sort(key=lambda item: item[0])
+        msgs = ", ".join(f"chunk {i + 1}: {exc}" for i, exc in failures)
+        raise RuntimeError(f"One or more audio chunks failed: {msgs}") from failures[0][
+            1
+        ]
+
+    words: list[TranscribedWord] = []
+    segments: list[TranscriptionSegment] = []
+    for idx in sorted(results):
+        chunk_words, chunk_segments = results[idx]
+        words.extend(chunk_words)
+        segments.extend(chunk_segments)
+    return TranscriptionResult(words=words, segments=segments)
+
+
 def _transcribe_time_range(
     video_path: Path,
     project_id: str | None,
@@ -264,7 +333,7 @@ def _transcribe_time_range(
         video_path,
         time_range.start_time,
         time_range.end_time,
-        opus=(transcription_backend == "chirp_3"),
+        opus=(transcription_backend in {"chirp_3", "gemini"}),
     )
 
     try:
@@ -293,6 +362,11 @@ def _transcribe_time_range(
                     whisper_result.segments, time_range.offset_seconds
                 ),
                 metadata=whisper_result.metadata,
+            )
+
+        if transcription_backend == "gemini":
+            return _transcribe_gemini(
+                audio_path, duration, language_code, vocabulary, time_range
             )
 
         if not project_id:
@@ -474,14 +548,7 @@ def transcribe(
     whisper_diarize: bool = False,
     whisper_hf_token: str | None = None,
 ) -> TranscriptionResult:
-    """
-    End-to-end transcription of a video file:
-    1. Extracts audio for one or more segments
-    2. Decides whether to use GCS (for files > 1min) or direct API (<= 1min)
-    3. Calls the selected Chirp model (chirp_2 or chirp_3) for each segment
-    4. For chirp_3, splits audio into 18-min chunks to avoid empty results
-    5. Merges results and saves to disk
-    """
+    """Transcribe selected ranges and save word timings on the original timeline."""
     resolved_backend = _validate_transcription_backend(transcription_backend)
     project_id = PROJECT_ID if resolved_backend in CHIRP_BACKENDS else None
     if resolved_backend == "whisperx" and vocabulary:
@@ -590,7 +657,11 @@ def transcribe(
             backend=cast(Any, resolved_backend),
             language=language_code,
             model=(
-                whisper_model if resolved_backend == "whisperx" else resolved_backend
+                whisper_model
+                if resolved_backend == "whisperx"
+                else gemini_backend.MODEL
+                if resolved_backend == "gemini"
+                else resolved_backend
             ),
         ),
     )

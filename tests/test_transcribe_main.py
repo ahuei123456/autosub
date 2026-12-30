@@ -87,6 +87,7 @@ def test_transcribe_merges_multiple_ranges_concurrently(tmp_path, monkeypatch):
         video_path,
         output_path,
         time_ranges=[("15", "20"), ("0", "5")],
+        transcription_backend="chirp_2",
     )
 
     assert [word.word for word in result.words] == ["word-0", "word-15"]
@@ -146,6 +147,7 @@ def test_transcribe_fails_if_any_segment_fails(tmp_path, monkeypatch):
             video_path,
             output_path,
             time_ranges=[("0", "5"), ("15", "20")],
+            transcription_backend="chirp_2",
         )
         assert False, "Expected transcription to fail when one segment fails."
     except RuntimeError as exc:
@@ -349,7 +351,9 @@ def test_parse_words_clamps_bogus_timestamps():
             ]
         )
     ]
-    words = transcribe_main._parse_words(results, offset_seconds=1080.0, chunk_duration=1080.0)
+    words = transcribe_main._parse_words(
+        results, offset_seconds=1080.0, chunk_duration=1080.0
+    )
     # Bogus word: end clamped to start (100.0), then offset applied
     assert words[0].start_time == 1180.0
     assert words[0].end_time == 1180.0

@@ -24,7 +24,7 @@ autosub/
 │   ├── corners/               # Corner (program segment) detection
 │   └── radio_discourse/       # Radio show discourse classification
 ├── pipeline/
-│   ├── transcribe/            # Google STT (Chirp 2/3) and WhisperX backends
+│   ├── transcribe/            # Google STT (Chirp 2/3), Gemini Transcribe, and WhisperX backends
 │   ├── format/                # Transcript → ASS subtitle formatting
 │   ├── translate/             # LLM-based subtitle translation
 │   ├── postprocess/           # Profile-driven editorial cleanup
@@ -63,7 +63,7 @@ Stages exchange `SubtitleDocument` JSON (`autosub/core/schemas.py`); `.ass` file
 - Audio > 18 min is split into chunks and transcribed in parallel via `ThreadPoolExecutor`
 - Chirp 3 returns bogus word timestamps at internal 18-min boundaries; `_clamp_word_timestamps` fixes these before offset is applied
 - SpeechAdaptation is incompatible with `enable_word_time_offsets` on **both** Chirp models, so vocabulary hints never reach a subtitle run (logged as a warning). Chirp 3 returns 404 when both are set; Chirp 2 accepts the request and silently ignores the phrases. Correct ASR misreadings with `[format.normalizer.terms]` instead
-- Chirp 2 remains the default and uses WAV (pcm_s16le) encoding
+- `--backend chirp_2` uses WAV (pcm_s16le) encoding. The default backend is `gemini` (Gemini Transcribe 1), which accepts vocabulary hints with word timestamps and uses `GEMINI_API_KEY` or `GOOGLE_API_KEY`.
 
 ## Conventions
 

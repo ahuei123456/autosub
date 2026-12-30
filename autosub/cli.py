@@ -254,10 +254,10 @@ def transcribe(
         help="Profile name to load transcription vocabulary hints.",
     ),
     transcription_backend: str = typer.Option(
-        "chirp_2",
+        transcribe_main.DEFAULT_TRANSCRIPTION_BACKEND,
         "--backend",
         "--transcription-backend",
-        help="Transcription backend to use ('chirp_2', 'chirp_3', or 'whisperx').",
+        help="Transcription backend to use ('chirp_2', 'chirp_3', 'gemini', or 'whisperx').",
     ),
     whisper_model: str = typer.Option(
         "large-v2",
@@ -807,10 +807,10 @@ def run(
         None, "--vocab", "-v", help="Custom transcription hints."
     ),
     transcription_backend: str = typer.Option(
-        "chirp_2",
+        transcribe_main.DEFAULT_TRANSCRIPTION_BACKEND,
         "--backend",
         "--transcription-backend",
-        help="Transcription backend to use ('chirp_2', 'chirp_3', or 'whisperx').",
+        help="Transcription backend to use ('chirp_2', 'chirp_3', 'gemini', or 'whisperx').",
     ),
     whisper_model: str = typer.Option(
         "large-v2",

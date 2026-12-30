@@ -307,6 +307,7 @@ def test_extract_format_profile_config_rejects_llm_normalizer_with_replacements(
 
 
 def test_transcribe_supports_multiple_ranges(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     video_path = tmp_path / "video.mp4"
     video_path.write_text("fake", encoding="utf-8")
     captured: dict[str, object] = {}
@@ -335,6 +336,7 @@ def test_transcribe_supports_multiple_ranges(tmp_path, monkeypatch):
 
     assert result.exit_code == 0
     assert captured["time_ranges"] == [("0", "5"), ("15", "20")]
+    assert captured["transcription_backend"] == "gemini"
 
 
 def test_transcribe_supports_whisperx_backend_options(tmp_path, monkeypatch):
@@ -620,6 +622,7 @@ def test_run_inherits_stage_defaults_without_run_section(tmp_path, monkeypatch):
 
 
 def test_run_supports_multiple_transcription_ranges(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     video_path = tmp_path / "video.mp4"
     video_path.write_text("fake", encoding="utf-8")
 
@@ -661,6 +664,7 @@ def test_run_supports_multiple_transcription_ranges(tmp_path, monkeypatch):
 
     assert result.exit_code == 0
     assert captured_transcribe["time_ranges"] == [("0", "5"), ("15", "20")]
+    assert captured_transcribe["transcription_backend"] == "gemini"
 
 
 def test_run_supports_whisperx_backend_options(tmp_path, monkeypatch):
